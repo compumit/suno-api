@@ -1,13 +1,9 @@
-version: '3'
-
 services:
   suno-api:
     build:
       context: .
-      args:
-        SUNO_COOKIE: ${SUNO_COOKIE}
     volumes:
-      - ./public:/app/public
+      - ./public:/app/public:ro
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     env_file: ".env"

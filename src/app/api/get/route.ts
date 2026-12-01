@@ -1,61 +1,54 @@
 import { NextResponse, NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
 import { sunoApi } from '@/lib/SunoApi';
-import { corsHeaders } from '@/lib/utils';
+import { assertSafeId, requireApiAuth } from '@/lib/auth';
+import { getCorsHeaders } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  if (req.method === 'GET') {
-    try {
-      const url = new URL(req.url);
-      const songIds = url.searchParams.get('ids');
-      const page = url.searchParams.get('page');
-      const cookie = (await cookies()).toString();
+  const denied = requireApiAuth(req);
+  if (denied) return denied;
+  const cors = getCorsHeaders(req);
 
-      let audioInfo = [];
-      if (songIds && songIds.length > 0) {
-        const idsArray = songIds.split(',');
-        audioInfo = await (await sunoApi(cookie)).get(idsArray, page);
-      } else {
-        audioInfo = await (await sunoApi(cookie)).get(undefined, page);
+  try {
+    const url = new URL(req.url);
+    const songIds = url.searchParams.get('ids');
+    const page = url.searchParams.get('page');
+    const cookie = (await cookies()).toString();
+
+    let audioInfo = [];
+    if (songIds && songIds.length > 0) {
+      let idsArray: string[];
+      try {
+        idsArray = songIds.split(',').map((id) => assertSafeId(id, 'id'));
+      } catch {
+        return new NextResponse(JSON.stringify({ error: 'Invalid ids parameter' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json', ...cors }
+        });
       }
-
-      return new NextResponse(JSON.stringify(audioInfo), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          ...corsHeaders
-        }
-      });
-    } catch (error) {
-      console.error('Error fetching audio:', error);
-
-      return new NextResponse(
-        JSON.stringify({ error: 'Internal server error' }),
-        {
-          status: 500,
-          headers: {
-            'Content-Type': 'application/json',
-            ...corsHeaders
-          }
-        }
-      );
+      audioInfo = await (await sunoApi(cookie)).get(idsArray, page);
+    } else {
+      audioInfo = await (await sunoApi(cookie)).get(undefined, page);
     }
-  } else {
-    return new NextResponse('Method Not Allowed', {
-      headers: {
-        Allow: 'GET',
-        ...corsHeaders
-      },
-      status: 405
+
+    return new NextResponse(JSON.stringify(audioInfo), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', ...cors }
+    });
+  } catch (error) {
+    console.error('Error fetching audio:', error);
+    return new NextResponse(JSON.stringify({ error: 'Internal server error' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...cors }
     });
   }
 }
 
-export async function OPTIONS(request: Request) {
+export async function OPTIONS(request: NextRequest) {
   return new Response(null, {
     status: 200,
-    headers: corsHeaders
+    headers: getCorsHeaders(request)
   });
 }

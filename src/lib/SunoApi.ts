@@ -3,6 +3,7 @@ import UserAgent from 'user-agents';
 import pino from 'pino';
 import yn from 'yn';
 import { isPage, sleep, waitForRequests } from '@/lib/utils';
+import { assertSafeId } from '@/lib/auth';
 import * as cookie from 'cookie';
 import { randomUUID } from 'node:crypto';
 import { Solver } from '@2captcha/captcha-solver';
@@ -475,8 +476,9 @@ class SunoApi {
    * @throws Error if the response status is not 200.
    */
   public async concatenate(clip_id: string): Promise<AudioInfo> {
+    const safeClipId = assertSafeId(clip_id, 'clip_id');
     await this.keepAlive(false);
-    const payload: any = { clip_id: clip_id };
+    const payload: any = { clip_id: safeClipId };
 
     const response = await this.client.post(
       `${SunoApi.BASE_URL}/api/generate/concat/v2/`,
@@ -702,9 +704,10 @@ class SunoApi {
    * @returns A promise that resolves to an AudioInfo object representing the generated stems.
    */
   public async generateStems(song_id: string): Promise<AudioInfo[]> {
+    const safeSongId = assertSafeId(song_id, 'song_id');
     await this.keepAlive(false);
     const response = await this.client.post(
-      `${SunoApi.BASE_URL}/api/edit/stems/${song_id}`, {}
+      `${SunoApi.BASE_URL}/api/edit/stems/${encodeURIComponent(safeSongId)}`, {}
     );
 
     console.log('generateStems response:\n', response?.data);
@@ -725,8 +728,9 @@ class SunoApi {
    * @returns A promise that resolves to an object containing the lyric alignment.
    */
   public async getLyricAlignment(song_id: string): Promise<object> {
+    const safeSongId = assertSafeId(song_id, 'song_id');
     await this.keepAlive(false);
-    const response = await this.client.get(`${SunoApi.BASE_URL}/api/gen/${song_id}/aligned_lyrics/v2/`);
+    const response = await this.client.get(`${SunoApi.BASE_URL}/api/gen/${encodeURIComponent(safeSongId)}/aligned_lyrics/v2/`);
 
     console.log(`getLyricAlignment ~ response:`, response.data);
     return response.data?.aligned_words.map((transcribedWord: any) => ({
@@ -810,9 +814,10 @@ class SunoApi {
    * @returns A promise that resolves to an object containing the audio clip information.
    */
   public async getClip(clipId: string): Promise<object> {
+    const safeClipId = assertSafeId(clipId, 'clip_id');
     await this.keepAlive(false);
     const response = await this.client.get(
-      `${SunoApi.BASE_URL}/api/clip/${clipId}`
+      `${SunoApi.BASE_URL}/api/clip/${encodeURIComponent(safeClipId)}`
     );
     return response.data;
   }
@@ -831,12 +836,14 @@ class SunoApi {
   }
 
   public async getPersonaPaginated(personaId: string, page: number = 1): Promise<PersonaResponse> {
+    const safePersonaId = assertSafeId(personaId, 'persona_id');
+    const safePage = Number.isInteger(page) && page >= 1 && page <= 10000 ? page : 1;
     await this.keepAlive(false);
-    
-    const url = `${SunoApi.BASE_URL}/api/persona/get-persona-paginated/${personaId}/?page=${page}`;
-    
-    logger.info(`Fetching persona data: ${url}`);
-    
+
+    const url = `${SunoApi.BASE_URL}/api/persona/get-persona-paginated/${encodeURIComponent(safePersonaId)}/?page=${safePage}`;
+
+    logger.info(`Fetching persona data for page ${safePage}`);
+
     const response = await this.client.get(url, {
       timeout: 10000 // 10 seconds timeout
     });
@@ -849,11 +856,16 @@ class SunoApi {
   }
 }
 
+const MAX_CACHE_ENTRIES = 32;
+
 export const sunoApi = async (cookie?: string) => {
-  const resolvedCookie = cookie && cookie.includes('__client') ? cookie : process.env.SUNO_COOKIE; // Check for bad `Cookie` header (It's too expensive to actually parse the cookies *here*)
+  const allowClientCookie = yn(process.env.ALLOW_CLIENT_COOKIE, { default: false });
+  const resolvedCookie = allowClientCookie && cookie && cookie.includes('__client')
+    ? cookie
+    : process.env.SUNO_COOKIE;
   if (!resolvedCookie) {
-    logger.info('No cookie provided! Aborting...\nPlease provide a cookie either in the .env file or in the Cookie header of your request.')
-    throw new Error('Please provide a cookie either in the .env file or in the Cookie header of your request.');
+    logger.info('No SUNO_COOKIE configured! Aborting...');
+    throw new Error('Server is missing SUNO_COOKIE configuration.');
   }
 
   // Check if the instance for this cookie already exists in the cache
@@ -863,7 +875,11 @@ export const sunoApi = async (cookie?: string) => {
 
   // If not, create a new instance and initialize it
   const instance = await new SunoApi(resolvedCookie).init();
-  // Cache the initialized instance
+  // Cap cache size to prevent unbounded memory growth
+  if (cache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
   cache.set(resolvedCookie, instance);
 
   return instance;

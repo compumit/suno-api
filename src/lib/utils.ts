@@ -111,8 +111,24 @@ export const waitForRequests = (page: Page, signal: AbortSignal): Promise<void> 
   }); 
 }
 
-export const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+export function getCorsHeaders(req?: { headers: { get(name: string): string | null } }): Record<string, string> {
+  const allowedRaw = (process.env.ALLOWED_ORIGINS || '').trim();
+  const origin = req?.headers.get('origin')?.trim() || '';
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-API-Key',
+    'Vary': 'Origin',
+  };
+  if (allowedRaw && origin) {
+    const allowed = allowedRaw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (allowed.includes(origin)) {
+      headers['Access-Control-Allow-Origin'] = origin;
+    }
+  }
+  return headers;
 }
+
+export const corsHeaders = getCorsHeaders();
