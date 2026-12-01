@@ -1,61 +1,56 @@
 import { NextResponse, NextRequest } from "next/server";
 import { sunoApi } from "@/lib/SunoApi";
-import { corsHeaders } from "@/lib/utils";
+import { assertSafeId, requireApiAuth } from "@/lib/auth";
+import { getCorsHeaders } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  if (req.method === 'GET') {
-    try {
-      const url = new URL(req.url);
-      const personaId = url.searchParams.get('id');
-      const page = url.searchParams.get('page');
+  const denied = requireApiAuth(req);
+  if (denied) return denied;
+  const cors = getCorsHeaders(req);
 
-      if (personaId == null) {
-        return new NextResponse(JSON.stringify({ error: 'Missing parameter id' }), {
-          status: 400,
-          headers: {
-            'Content-Type': 'application/json',
-            ...corsHeaders
-          }
-        });
-      }
+  try {
+    const url = new URL(req.url);
+    const personaId = url.searchParams.get('id');
+    const page = url.searchParams.get('page');
 
-      const pageNumber = page ? parseInt(page) : 1;
-      const personaInfo = await (await sunoApi()).getPersonaPaginated(personaId, pageNumber);
-
-      return new NextResponse(JSON.stringify(personaInfo), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          ...corsHeaders
-        }
-      });
-    } catch (error) {
-      console.error('Error fetching persona:', error);
-
-      return new NextResponse(JSON.stringify({ error: 'Internal server error' }), {
-        status: 500,
-        headers: {
-          'Content-Type': 'application/json',
-          ...corsHeaders
-        }
+    if (personaId == null) {
+      return new NextResponse(JSON.stringify({ error: 'Missing parameter id' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...cors }
       });
     }
-  } else {
-    return new NextResponse('Method Not Allowed', {
-      headers: {
-        Allow: 'GET',
-        ...corsHeaders
-      },
-      status: 405
+    let safePersonaId: string;
+    try {
+      safePersonaId = assertSafeId(personaId, 'id');
+    } catch {
+      return new NextResponse(JSON.stringify({ error: 'Invalid parameter id' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...cors }
+      });
+    }
+
+    const parsedPage = page ? Number.parseInt(page, 10) : 1;
+    const pageNumber = Number.isInteger(parsedPage) && parsedPage >= 1 && parsedPage <= 10000 ? parsedPage : 1;
+    const personaInfo = await (await sunoApi()).getPersonaPaginated(safePersonaId, pageNumber);
+
+    return new NextResponse(JSON.stringify(personaInfo), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', ...cors }
+    });
+  } catch (error) {
+    console.error('Error fetching persona:', error);
+    return new NextResponse(JSON.stringify({ error: 'Internal server error' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...cors }
     });
   }
 }
 
-export async function OPTIONS(request: Request) {
+export async function OPTIONS(request: NextRequest) {
   return new Response(null, {
     status: 200,
-    headers: corsHeaders
+    headers: getCorsHeaders(request)
   });
 }

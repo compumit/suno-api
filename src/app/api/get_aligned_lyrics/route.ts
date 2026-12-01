@@ -1,61 +1,54 @@
 import { NextResponse, NextRequest } from "next/server";
-import { cookies } from 'next/headers'
+import { cookies } from 'next/headers';
 import { sunoApi } from "@/lib/SunoApi";
-import { corsHeaders } from "@/lib/utils";
+import { assertSafeId, requireApiAuth } from "@/lib/auth";
+import { getCorsHeaders } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  if (req.method === 'GET') {
-    try {
-      const url = new URL(req.url);
-      const song_id = url.searchParams.get('song_id');
+  const denied = requireApiAuth(req);
+  if (denied) return denied;
+  const cors = getCorsHeaders(req);
 
-      if (!song_id) {
-        return new NextResponse(JSON.stringify({ error: 'Song ID is required' }), {
-          status: 400,
-          headers: {
-            'Content-Type': 'application/json',
-            ...corsHeaders
-          }
-        });
-      }
+  try {
+    const url = new URL(req.url);
+    const song_id = url.searchParams.get('song_id');
 
-      const lyricAlignment = await (await sunoApi((await cookies()).toString())).getLyricAlignment(song_id);
-
-
-      return new NextResponse(JSON.stringify(lyricAlignment), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          ...corsHeaders
-        }
-      });
-    } catch (error) {
-      console.error('Error fetching lyric alignment:', error);
-
-      return new NextResponse(JSON.stringify({ error: 'Internal server error. ' + error }), {
-        status: 500,
-        headers: {
-          'Content-Type': 'application/json',
-          ...corsHeaders
-        }
+    if (!song_id) {
+      return new NextResponse(JSON.stringify({ error: 'Song ID is required' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...cors }
       });
     }
-  } else {
-    return new NextResponse('Method Not Allowed', {
-      headers: {
-        Allow: 'GET',
-        ...corsHeaders
-      },
-      status: 405
+    let safeSongId: string;
+    try {
+      safeSongId = assertSafeId(song_id, 'song_id');
+    } catch {
+      return new NextResponse(JSON.stringify({ error: 'Invalid song_id' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json', ...cors }
+      });
+    }
+
+    const lyricAlignment = await (await sunoApi((await cookies()).toString())).getLyricAlignment(safeSongId);
+
+    return new NextResponse(JSON.stringify(lyricAlignment), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', ...cors }
+    });
+  } catch (error) {
+    console.error('Error fetching lyric alignment:', error);
+    return new NextResponse(JSON.stringify({ error: 'Internal server error' }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json', ...cors }
     });
   }
 }
 
-export async function OPTIONS(request: Request) {
+export async function OPTIONS(request: NextRequest) {
   return new Response(null, {
     status: 200,
-    headers: corsHeaders
+    headers: getCorsHeaders(request)
   });
 }
